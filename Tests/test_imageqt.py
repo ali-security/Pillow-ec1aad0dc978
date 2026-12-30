@@ -1,13 +1,17 @@
 import pytest
 from PIL import ImageQt
 
-from .helper import hopper
+from .helper import hopper, is_pypy
 
 if ImageQt.qt_is_installed:
     from PIL.ImageQt import qRgba
 
 
 @pytest.mark.skipif(not ImageQt.qt_is_installed, reason="Qt bindings are not installed")
+@pytest.mark.skipif(
+    is_pypy(),
+    reason="PyPy: PyQt5 publishes CPython-only wheels, none for PyPy on Windows or Linux",
+)
 class PillowQPixmapTestCase:
     @classmethod
     def setup_class(self):
@@ -29,6 +33,10 @@ class PillowQPixmapTestCase:
 
 
 @pytest.mark.skipif(not ImageQt.qt_is_installed, reason="Qt bindings are not installed")
+@pytest.mark.skipif(
+    is_pypy(),
+    reason="PyPy: PyQt5 publishes CPython-only wheels, none for PyPy on Windows or Linux",
+)
 def test_rgb():
     # from https://doc.qt.io/archives/qt-4.8/qcolor.html
     # typedef QRgb
@@ -55,6 +63,10 @@ def test_rgb():
 
 
 @pytest.mark.skipif(not ImageQt.qt_is_installed, reason="Qt bindings are not installed")
+@pytest.mark.skipif(
+    is_pypy(),
+    reason="PyPy: PyQt5 publishes CPython-only wheels, none for PyPy on Windows or Linux",
+)
 def test_image():
     for mode in ("1", "RGB", "RGBA", "L", "P"):
         ImageQt.ImageQt(hopper(mode))

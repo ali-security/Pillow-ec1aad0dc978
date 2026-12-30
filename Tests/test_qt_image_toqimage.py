@@ -1,11 +1,17 @@
 import pytest
 from PIL import Image, ImageQt
 
-from .helper import assert_image_equal, hopper
+from .helper import assert_image_equal, hopper, is_pypy
 
-pytestmark = pytest.mark.skipif(
-    not ImageQt.qt_is_installed, reason="Qt bindings are not installed"
-)
+pytestmark = [
+    pytest.mark.skipif(
+        is_pypy(),
+        reason="PyPy: PyQt5 publishes CPython-only wheels, none for PyPy on Windows or Linux",
+    ),
+    pytest.mark.skipif(
+        not ImageQt.qt_is_installed, reason="Qt bindings are not installed"
+    ),
+]
 
 if ImageQt.qt_is_installed:
     from PIL.ImageQt import QImage

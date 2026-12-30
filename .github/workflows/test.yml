@@ -1,43 +1,49 @@
 name: Test
 
-on: [push, pull_request]
+on: [workflow_dispatch]
 
 jobs:
   build:
-
     strategy:
       fail-fast: false
       matrix:
+        # ubuntu legs run on Travis (.travis.yml: same .ci/install*.sh, build.sh,
+        # test.sh for 3.5-3.8 + PyPy); setup-python serves 3.5/3.6 on no current
+        # Ubuntu runner. macOS (x64, where setup-python serves 3.5+) stays here.
         os: [
-          "ubuntu-latest",
-          "macOS-latest",
+          "macos-15-intel",
         ]
         python-version: [
-          "pypy3",
+          # "pypy3.6", # TODO: Fatal Python error: Segmentation fault
           "3.8",
           "3.7",
           "3.6",
-          "3.5",
+          "3.5"
         ]
         include:
         - python-version: "3.5"
           env: PYTHONOPTIMIZE=2
         - python-version: "3.6"
           env: PYTHONOPTIMIZE=1
-        # Include new variables for Codecov
-        - os: ubuntu-latest
-          codecov-flag: GHA_Ubuntu
-        - os: macOS-latest
-          codecov-flag: GHA_macOS
+        # # Include new variables for Codecov
+        # - os: ubuntu-latest
+        #   codecov-flag: GHA_Ubuntu
+        # - os: macOS-latest
+        #   codecov-flag: GHA_macOS
 
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      # keep the image's formula definitions: no auto-update, so no dependency upgrades
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
     name: ${{ matrix.os }} Python ${{ matrix.python-version }}
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
 
     - name: Ubuntu cache
-      uses: actions/cache@v1
+      uses: actions/cache@v4
       if: startsWith(matrix.os, 'ubuntu')
       with:
         path: ~/.cache/pip
@@ -47,8 +53,8 @@ jobs:
           ${{ matrix.os }}-${{ matrix.python-version }}-
 
     - name: macOS cache
-      uses: actions/cache@v1
-      if: startsWith(matrix.os, 'macOS')
+      uses: actions/cache@v4
+      if: startsWith(matrix.os, 'macos')
       with:
         path: ~/Library/Caches/pip
         key:
@@ -57,9 +63,11 @@ jobs:
           ${{ matrix.os }}-${{ matrix.python-version }}-
 
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v1
+      uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
+        cache: pip
+        cache-dependency-path: requirements.txt
 
     - name: Build system information
       run: python .github/workflows/system-info.py
@@ -70,17 +78,57 @@ jobs:
         .ci/install.sh
 
     - name: Install macOS dependencies
-      if: startsWith(matrix.os, 'macOS')
+      if: startsWith(matrix.os, 'macos')
       run: |
         .github/workflows/macos-install.sh
+
+    # setup.py install names the egg after sysconfig's platform; on the 3.7/3.8
+    # interpreters that is macosx-13.7, which pkg_resources rejects on macOS 15, so
+    # easy_install re-fetches Pillow from PyPI. Name it for the running macOS major.
+    - name: Match egg platform to the running macOS
+      if: startsWith(matrix.os, 'macos') && (matrix.python-version == '3.7' || matrix.python-version == '3.8')
+      run: echo "_PYTHON_HOST_PLATFORM=macosx-$(sw_vers -productVersion | cut -d. -f1).0-x86_64" >> $GITHUB_ENV
 
     - name: Build
       run: |
         .ci/build.sh
+      env:
+        LDFLAGS: -L/usr/local/opt/zlib/lib
+        # -Wno-error: current Xcode clang errors on src/_imagingft.c's raqm dlsym
+        # assignments (-Wincompatible-function-pointer-types)
+        CPPFLAGS: -I/usr/local/opt/zlib/include -Wno-error=incompatible-function-pointer-types
+        PKG_CONFIG_PATH: /usr/local/opt/zlib/lib/pkgconfig
+        # release-era zlib/libtiff/openjpeg/freetype built by macos-install.sh (setup.py searches
+        # *_ROOT first); unused on ubuntu
+        JPEG2K_ROOT: /opt/seal-deps
+        ZLIB_ROOT: /opt/seal-deps
+        TIFF_ROOT: /opt/seal-deps
+        FREETYPE_ROOT: /opt/seal-deps
+
+    - name: Check optional libraries were detected
+      if: startsWith(matrix.os, 'macos')
+      run: |
+        python selftest.py --installed
+        python -c "import sys; from PIL import features as f; missing = [c for c in ('jpg', 'jpg_2000', 'libtiff', 'zlib') if not f.check_codec(c)] + [m for m in ('freetype2', 'littlecms2', 'webp') if not f.check_module(m)] + [x for x in ('libimagequant', 'webp_anim', 'webp_mux', 'transp_webp', 'raqm') if not f.check_feature(x)]; print('missing:', missing); sys.exit(1 if missing else 0)"
+
+    # test_imagegrab's X11 grab tests need an X server: XQuartz's Xvfb. Installed after
+    # the Pillow build, so XQuartz's /opt/X11 libraries cannot enter it.
+    - name: Start Xvfb (XQuartz)
+      if: startsWith(matrix.os, 'macos')
+      run: |
+        curl -fsSL --retry 5 -o /tmp/XQuartz.pkg https://github.com/XQuartz/XQuartz/releases/download/XQuartz-2.8.5/XQuartz-2.8.5.pkg
+        sudo installer -pkg /tmp/XQuartz.pkg -target /
+        nohup /opt/X11/bin/Xvfb :99 -screen 0 1024x768x24 > /tmp/xvfb.log 2>&1 &
+        sleep 5
+        ls -la /tmp/.X11-unix
+        echo "DISPLAY=:99" >> $GITHUB_ENV
 
     - name: Test
       run: |
         .ci/test.sh
+      env:
+        # "polish" locale alias for test_locale (set up by macos-install.sh)
+        PATH_LOCALE: ${{ env.SEAL_PATH_LOCALE }}
 
     - name: Prepare to upload errors
       if: failure()
@@ -89,23 +137,11 @@ jobs:
       shell: pwsh
 
     - name: Upload errors
-      uses: actions/upload-artifact@v1
+      uses: actions/upload-artifact@v4
       if: failure()
       with:
-        name: errors
+        name: errors-${{ matrix.os }}-${{ matrix.python-version }}
         path: Tests/errors
 
-    - name: Docs
-      if: startsWith(matrix.os, 'ubuntu') && matrix.python-version == 3.8
-      run: |
-        pip install sphinx-rtd-theme
-        make doccheck
-
-    - name: After success
-      run: |
-        .ci/after_success.sh
-
-    - name: Upload coverage
-      run: bash <(curl -s https://codecov.io/bash) -F ${{ matrix.codecov-flag }}
-      env:
-        CODECOV_NAME: ${{ matrix.os }} Python ${{ matrix.python-version }}
+    # Docs (sphinx doccheck, ubuntu-only upstream) and After success (codecov upload)
+    # removed: docs build is not a test, codecov needs a token

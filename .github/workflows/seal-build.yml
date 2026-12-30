@@ -1,0 +1,194 @@
+name: Seal build wheels and sdist
+
+# Pillow 7.2.0 released its Linux/macOS wheels from python-pillow/pillow-wheels
+# (multibuild on Travis) and its sdist by hand; the Windows wheels come from
+# test-windows.yml. This workflow replays pillow-wheels@7.2.0 (config.sh +
+# multibuild 51ce9e3) on GitHub runners against this tree. Tests run on Travis,
+# test.yml and test-windows.yml.
+
+on:
+  workflow_dispatch: {}
+
+# No registry time machine here: multibuild bootstraps pip with get-pip.py, which
+# breaks (pip SCHEME_KEYS ImportError) when pip itself resolves through it; the
+# build/repair tools that matter are pinned explicitly (wheel 0.34.2,
+# setuptools 47.3.1, auditwheel 3.1.1, patchelf 0.10).
+
+jobs:
+  linux:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.5", "3.6", "3.7", "3.8"]
+        plat: ["x86_64", "i686", "aarch64"]
+        include:
+          # oldest surviving manylinux1 tags: their devtoolset-2 is the CentOS build
+          # (gcc/<arch>-CentOS-linux include path embedded in the vendored freetype),
+          # as in the release; later images ship the Red Hat build, which changes the
+          # vendored libs' bytes and so auditwheel's hashed file names
+          - plat: x86_64
+            runner: ubuntu-24.04
+            ml: "1"
+            image: quay.io/pypa/manylinux1_x86_64:2021-05-05-b64d921
+          - plat: i686
+            runner: ubuntu-24.04
+            ml: "1"
+            image: quay.io/pypa/manylinux1_i686:2021-05-05-b64d921
+          # last manylinux2014 tag that still ships cp35 (CPython 3.5 dropped 2021-05-05)
+          - plat: aarch64
+            runner: ubuntu-24.04-arm
+            ml: "2014"
+            image: quay.io/pypa/manylinux2014_aarch64:2021-05-01-28d233a
+          - python: pypy3.6-7.3.3
+            plat: x86_64
+            runner: ubuntu-24.04
+            ml: "2010"
+            image: quay.io/pypa/manylinux2010_x86_64
+    name: linux ${{ matrix.python }} ${{ matrix.plat }} manylinux${{ matrix.ml }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Pillow-src
+      - name: Assemble pillow-wheels tree
+        run: |
+          git clone --branch 7.2.0 --depth 1 https://github.com/python-pillow/pillow-wheels.git pw
+          cd pw
+          rm -rf Pillow multibuild
+          cp -a ../Pillow-src Pillow
+          rm -rf Pillow/.git
+          git clone https://github.com/matthew-brett/multibuild
+          git -C multibuild checkout 51ce9e3b8558a0c2e6a557d524e08d985368a5a7
+          git -C multibuild apply ../Pillow/.github/seal-wheels/multibuild.patch
+          cp Pillow/.github/seal-wheels/config.sh config.sh
+          cp Pillow/.github/seal-wheels/patchelf-remove-zeroing.diff .
+      # The pinned manylinux1 images point yum at vault.centos.org and devtools-2 at
+      # https://people.centos.org, both HTTPS that CentOS 5's yum cannot negotiate:
+      # use the archive.kernel.org mirror of the same frozen 5.11 tree, and drop the
+      # devtools-2 repo (the toolchain is already installed; never upgrade it). Both
+      # are no-ops on the CentOS 7 based images.
+      - name: Build wheel
+        working-directory: pw
+        run: |
+          docker run --rm \
+            -v "$PWD":/io \
+            -e BUILD_COMMANDS="build_wheel Pillow" \
+            -e PYTHON_VERSION=${{ matrix.python }} \
+            -e MB_PYTHON_VERSION=${{ matrix.python }} \
+            -e UNICODE_WIDTH=32 \
+            -e BUILD_COMMIT=HEAD \
+            -e WHEEL_SDIR=wheelhouse \
+            -e BUILD_DEPENDS="wheel==0.34.2" \
+            -e REPO_DIR=Pillow \
+            -e PLAT=${{ matrix.plat }} \
+            -e MB_ML_VER=${{ matrix.ml }} \
+            ${{ matrix.image }} bash -c 'sed -i "s|http://vault.centos.org/5.11/|http://archive.kernel.org/centos-vault/5.11/|" /etc/yum.repos.d/*.repo && rm -f /etc/yum.repos.d/devtools-2.repo && bash /io/multibuild/docker_build_wrap.sh'
+          ls -l wheelhouse
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-linux-${{ matrix.python }}-${{ matrix.plat }}
+          path: pw/wheelhouse/Pillow-*.whl
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.5"
+          - python: "3.6"
+          - python: "3.7"
+          - python: "3.8"
+          - python: pypy3.6-7.3.3
+            osx_ver: "10.9"
+    name: macos ${{ matrix.python }}
+    env:
+      # multibuild's travis_steps.sh picks its macOS path from this
+      TRAVIS_OS_NAME: osx
+      REPO_DIR: Pillow
+      BUILD_COMMIT: HEAD
+      PLAT: x86_64
+      UNICODE_WIDTH: 32
+      # release-era setuptools: current setuptools' own bdist_wheel imports
+      # wheel.macosx_libfile.calculate_macosx_platform_tag, absent from wheel 0.34.2
+      BUILD_DEPENDS: wheel==0.34.2 setuptools==47.3.1
+      MACOSX_DEPLOYMENT_TARGET: "10.10"
+      MB_PYTHON_VERSION: ${{ matrix.python }}
+      MB_PYTHON_OSX_VER: ${{ matrix.osx_ver }}
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+      # openjpeg 2.3.1 declares cmake_minimum_required(2.8.2); the image's CMake 4
+      # refuses that unless a policy minimum is given
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Pillow-src
+      # python.org's 3.5 installer is a 10.6 build that no longer loads on macOS 15
+      # (dyld: CoreFoundation not found); use setup-python's x64 3.5 instead
+      - if: matrix.python == '3.5'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.5"
+          # pip 20 on 3.5 has no `pip cache dir`, so the pip cache cannot apply here
+          cache: ${{ matrix.python != '3.5' && 'pip' || '' }}
+      - name: Assemble pillow-wheels tree
+        run: |
+          git clone --branch 7.2.0 --depth 1 https://github.com/python-pillow/pillow-wheels.git pw
+          cd pw
+          rm -rf Pillow multibuild
+          cp -a ../Pillow-src Pillow
+          rm -rf Pillow/.git
+          git clone https://github.com/matthew-brett/multibuild
+          git -C multibuild checkout 51ce9e3b8558a0c2e6a557d524e08d985368a5a7
+          git -C multibuild apply ../Pillow/.github/seal-wheels/multibuild.patch
+          cp Pillow/.github/seal-wheels/config.sh config.sh
+      - name: Build wheel
+        working-directory: pw
+        run: |
+          [ -n "$MB_PYTHON_OSX_VER" ] || unset MB_PYTHON_OSX_VER
+          # multibuild builds every library into /usr/local, which is also the image's
+          # Homebrew prefix: unlink all formulae but the build tools (wget fetches PyPy), so Homebrew's
+          # libraries (libwebp 7.2, brotli, zstd, libXdmcp, libzip's zip.h shadowing
+          # Pillow's Zip.h, ...) are neither linked nor vendored by delocate
+          brew list --formula | grep -vxE 'cmake|pkgconf|pkg-config|wget' | xargs brew unlink
+          # retry transient download failures (a one-off DNS miss on www.python.org
+          # cancelled the matrix); macOS's curl 8 knows retry-all-errors
+          printf 'retry = 5\nretry-delay = 10\nretry-all-errors\n' >> ~/.curlrc
+          source multibuild/common_utils.sh
+          source multibuild/travis_steps.sh
+          if [ "$MB_PYTHON_VERSION" = "3.5" ]; then
+            # use the setup-python interpreter; keep the release's 10.6-intel platform
+            # tag, compiling x86_64 only (current Xcode cannot target i386)
+            function install_macpython { PYTHON_EXE=$(command -v python3.5); }
+            export _PYTHON_HOST_PLATFORM=macosx-10.6-intel
+            export ARCHFLAGS="-arch x86_64"
+          fi
+          before_install
+          build_wheel $REPO_DIR $PLAT
+          ls -l wheelhouse
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-macos-${{ matrix.python }}
+          path: pw/wheelhouse/Pillow-*.whl
+          if-no-files-found: error
+
+  sdist:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: python:3.6-bullseye
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build sdist
+        run: |
+          python -m pip install "setuptools==47.3.1" "wheel==0.34.2"
+          python setup.py sdist --format=gztar
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/Pillow-*.tar.gz
+          if-no-files-found: error

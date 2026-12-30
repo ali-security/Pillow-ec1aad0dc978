@@ -1,0 +1,59 @@
+diff --git a/common_utils.sh b/common_utils.sh
+index be5807a..b387e86 100644
+--- a/common_utils.sh
++++ b/common_utils.sh
+@@ -13,7 +13,7 @@ set -e
+ 
+ MULTIBUILD_DIR=$(dirname "${BASH_SOURCE[0]}")
+ DOWNLOADS_SDIR=downloads
+-PYPY_URL=https://bitbucket.org/pypy/pypy/downloads
++PYPY_URL=https://downloads.python.org/pypy
+ GET_PIP_URL=https://bootstrap.pypa.io/get-pip.py
+ 
+ # Unicode width, default 32. Used here and in travis_linux_steps.sh
+@@ -538,9 +538,10 @@ function install_pip {
+     # Assumes pip will be installed into same directory as $PYTHON_EXE
+     check_python
+     mkdir -p $DOWNLOADS_SDIR
+-    local py_mm=`get_py_mm`
++    local py_mm=$(get_py_mm)
+     local get_pip_path=$DOWNLOADS_SDIR/get-pip.py
+-    curl $GET_PIP_URL > $get_pip_path
++    local get_pip_url="https://bootstrap.pypa.io/pip/$py_mm/get-pip.py"
++    curl $get_pip_url >$get_pip_path
+     # Travis VMS now install pip for system python by default - force install
+     # even if installed already.
+     $PYTHON_EXE $get_pip_path --ignore-installed $pip_args
+diff --git a/library_builders.sh b/library_builders.sh
+index 87b444b..d82bf7b 100644
+--- a/library_builders.sh
++++ b/library_builders.sh
+@@ -154,6 +154,12 @@ function build_tiff {
+ 
+ function get_cmake {
+     local cmake=cmake
++
++    # Check if cmake is already installed
++    if command -v $cmake > /dev/null 2>&1; then
++        echo $cmake
++        return
++    fi
+     if [ -n "$IS_OSX" ]; then
+         brew install cmake > /dev/null
+     else
+diff --git a/manylinux_utils.sh b/manylinux_utils.sh
+index 43d4d7a..796f4d1 100644
+--- a/manylinux_utils.sh
++++ b/manylinux_utils.sh
+@@ -16,9 +16,10 @@ function repair_wheelhouse {
+         if [[ $whl == *none-any.whl ]]; then  # Pure Python wheel
+             if [ "$in_dir" != "$out_dir" ]; then cp $whl $out_dir; fi
+         else
++            auditwheel --version
+             auditwheel repair $whl -w $out_dir/
+             # Remove unfixed if writing into same directory
+-            if [ "$in_dir" == "$out_dir" ]; then rm $whl; fi
++            if [ "$in_dir" == "$out_dir" ]; then rm $whl; fi # comment out to keep both versions
+         fi
+     done
+     chmod -R a+rwX $out_dir

@@ -8,6 +8,7 @@ from .helper import (
     assert_image_similar,
     hopper,
     is_pypy,
+    is_win32,
     netpbm_available,
 )
 
@@ -219,6 +220,11 @@ def test_palette_434(tmp_path):
 
 
 @pytest.mark.skipif(not netpbm_available(), reason="Netpbm not available")
+@pytest.mark.skipif(
+    is_win32(),
+    reason="Windows: _save_netpbm runs bare 'ppmquant', which the GnuWin32 Netpbm build "
+    "ships as a script, not an .exe, so CreateProcess cannot start it",
+)
 def test_save_netpbm_bmp_mode(tmp_path):
     with Image.open(TEST_GIF) as img:
         img = img.convert("RGB")
@@ -230,6 +236,11 @@ def test_save_netpbm_bmp_mode(tmp_path):
 
 
 @pytest.mark.skipif(not netpbm_available(), reason="Netpbm not available")
+@pytest.mark.skipif(
+    is_win32(),
+    reason="Windows: _save_netpbm runs bare 'ppmquant', which the GnuWin32 Netpbm build "
+    "ships as a script, not an .exe, so CreateProcess cannot start it",
+)
 def test_save_netpbm_l_mode(tmp_path):
     with Image.open(TEST_GIF) as img:
         img = img.convert("L")

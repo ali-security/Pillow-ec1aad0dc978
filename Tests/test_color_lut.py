@@ -3,7 +3,7 @@ from array import array
 import pytest
 from PIL import Image, ImageFilter
 
-from .helper import assert_image_equal
+from .helper import assert_image_equal, is_pypy, is_win32
 
 try:
     import numpy
@@ -317,6 +317,10 @@ class TestColorLut3DFilter:
         assert lut.table == list(range(4)) * 8
 
     @pytest.mark.skipif(numpy is None, reason="NumPy not installed")
+    @pytest.mark.skipif(
+        is_pypy() and is_win32(),
+        reason="PyPy on Windows: NumPy publishes no PyPy wheels for Windows",
+    )
     def test_numpy_sources(self):
         table = numpy.ones((5, 6, 7, 3), dtype=numpy.float16)
         with pytest.raises(ValueError, match="should have either channels"):
@@ -350,6 +354,10 @@ class TestColorLut3DFilter:
         assert lut.table[0] == 33
 
     @pytest.mark.skipif(numpy is None, reason="NumPy not installed")
+    @pytest.mark.skipif(
+        is_pypy() and is_win32(),
+        reason="PyPy on Windows: NumPy publishes no PyPy wheels for Windows",
+    )
     def test_numpy_formats(self):
         g = Image.linear_gradient("L")
         im = Image.merge(

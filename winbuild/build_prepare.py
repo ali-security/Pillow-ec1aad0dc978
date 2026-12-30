@@ -3,6 +3,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 
 
 def cmd_cd(path):
@@ -83,16 +84,28 @@ def cmd_msbuild(
             '/t:"{target}"',
             '/p:Configuration="{configuration}"',
             "/p:Platform={platform}",
+            "{{msbuild_toolset}}",
             "/m",
         ]
     ).format(**locals())
 
 
-SF_MIRROR = "http://iweb.dl.sourceforge.net"
+# https://sourceforge.net/projects/libjpeg-turbo/2.0.4/libjpeg-turbo-2.0.4.tar.gz/download
+# https://sourceforge.net/projects/libjpeg-turbo/files/2.0.4/libjpeg-turbo-2.0.4.tar.gz/download
+SF_MIRROR = "https://sourceforge.net"
 
 architectures = {
-    "x86": {"vcvars_arch": "x86", "msbuild_arch": "Win32"},
-    "x64": {"vcvars_arch": "x86_amd64", "msbuild_arch": "x64"},
+    # x86: MSVC 14.44 (VS 2022) miscompiles Pillow for 32-bit (test_image_getbbox
+    # fails on every x86 leg); use the VS 2019 v142 toolset (14.29) instead
+    # msbuild projects (freetype, lcms2) must use that same v142 toolset on x86:
+    # $(DefaultPlatformToolset) is v143 under VS 2022, and its /GL objects fail to
+    # link into Pillow with 14.29 (C1047/LNK1257)
+    "x86": {
+        "vcvars_arch": "x86 -vcvars_ver=14.29",
+        "msbuild_arch": "Win32",
+        "msbuild_toolset": "/p:PlatformToolset=v142",
+    },
+    "x64": {"vcvars_arch": "x86_amd64", "msbuild_arch": "x64", "msbuild_toolset": ""},
 }
 
 header = [
@@ -105,7 +118,8 @@ header = [
 # dependencies, listed in order of compilation
 deps = {
     "libjpeg": {
-        "url": SF_MIRROR + "/project/libjpeg-turbo/2.0.4/libjpeg-turbo-2.0.4.tar.gz",
+        "url": SF_MIRROR
+        + "/projects/libjpeg-turbo/files/2.0.4/libjpeg-turbo-2.0.4.tar.gz/download",
         "filename": "libjpeg-turbo-2.0.4.tar.gz",
         "dir": "libjpeg-turbo-2.0.4",
         "build": [
@@ -195,7 +209,7 @@ deps = {
         # "bins": [r"objs\{msbuild_arch}\Release\freetype.dll"],
     },
     "lcms2": {
-        "url": SF_MIRROR + "/project/lcms/lcms/2.11/lcms2-2.11.tar.gz",
+        "url": SF_MIRROR + "/projects/lcms/files/lcms/2.11/lcms2-2.11.tar.gz/download",
         "filename": "lcms2-2.11.tar.gz",
         "dir": "lcms2-2.11",
         "patch": {
@@ -206,6 +220,8 @@ deps = {
                 "<PlatformToolset>v141</PlatformToolset>": "<PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>",  # noqa: E501
                 # retarget to latest (selected by vcvarsall.bat)
                 "<WindowsTargetPlatformVersion>8.1</WindowsTargetPlatformVersion>": "<WindowsTargetPlatformVersion>$(WindowsSDKVersion)</WindowsTargetPlatformVersion>",  # noqa: E501
+                # lcms2 2.11 pins SDK 10.0.17134.0, absent on current runners
+                "<WindowsTargetPlatformVersion>10.0.17134.0</WindowsTargetPlatformVersion>": "<WindowsTargetPlatformVersion>$(WindowsSDKVersion)</WindowsTargetPlatformVersion>",  # noqa: E501
             }
         },
         "build": [
@@ -363,7 +379,7 @@ def extract_dep(url, filename):
     file = os.path.join(depends_dir, filename)
     if not os.path.exists(file):
         ex = None
-        for i in range(3):
+        for i in range(5):  # freetype got 406 sometimes
             try:
                 print("Fetching %s (attempt %d)..." % (url, i + 1))
                 content = urllib.request.urlopen(url).read()
@@ -372,6 +388,10 @@ def extract_dep(url, filename):
                 break
             except urllib.error.URLError as e:
                 ex = e
+                # sometimes fails, had CERTIFICATE_VERIFY_FAILED
+                # regardless of retry
+                print("sleeping for %d seconds before retry" % i)
+                time.sleep(i)
         else:
             raise RuntimeError(ex)
 

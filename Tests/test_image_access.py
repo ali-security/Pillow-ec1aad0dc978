@@ -13,7 +13,11 @@ from .helper import assert_image_equal, hopper, is_win32, on_ci
 # https://github.com/eliben/pycparser/pull/198#issuecomment-317001670
 if os.environ.get("PYTHONOPTIMIZE") == "2":
     cffi = None
+    NO_CFFI_REASON = (
+        "PYTHONOPTIMIZE=2: pycparser, which CFFI imports, does not support -OO"
+    )
 else:
+    NO_CFFI_REASON = "No CFFI"
     try:
         from PIL import PyAccess
         import cffi
@@ -199,17 +203,17 @@ class TestImageGetPixel(AccessTest):
             assert im.convert("RGB").getpixel((0, 0)) == (255, 0, 0)
 
 
-@pytest.mark.skipif(cffi is None, reason="No CFFI")
+@pytest.mark.skipif(cffi is None, reason=NO_CFFI_REASON)
 class TestCffiPutPixel(TestImagePutPixel):
     _need_cffi_access = True
 
 
-@pytest.mark.skipif(cffi is None, reason="No CFFI")
+@pytest.mark.skipif(cffi is None, reason=NO_CFFI_REASON)
 class TestCffiGetPixel(TestImageGetPixel):
     _need_cffi_access = True
 
 
-@pytest.mark.skipif(cffi is None, reason="No CFFI")
+@pytest.mark.skipif(cffi is None, reason=NO_CFFI_REASON)
 class TestCffi(AccessTest):
     _need_cffi_access = True
 

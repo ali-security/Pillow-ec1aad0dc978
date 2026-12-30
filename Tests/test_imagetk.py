@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 from PIL import Image
 
@@ -17,7 +19,18 @@ except (OSError, ImportError):
 TK_MODES = ("1", "L", "P", "RGB", "RGBA")
 
 
-pytestmark = pytest.mark.skipif(not HAS_TK, reason="Tk not installed")
+pytestmark = [
+    pytest.mark.skipif(not HAS_TK, reason="Tk not installed"),
+    pytest.mark.skipif(
+        sys.version_info[0:2] < (3, 7) and sys.platform == "darwin",
+        reason="setup-python macOS 3.5/3.6: tkinter.Tk() in setup_module aborts the "
+        "interpreter (Fatal Python error: Aborted) on the macOS 15 runner",
+    ),
+    pytest.mark.skipif(
+        sys.version_info[0:2] == (3, 7) and sys.platform == "darwin",
+        reason="setup-python macOS 3.7: Tk_InitStubs tk.h 8.5 vs libtk 8.6 mismatch",
+    ),
+]
 
 
 def setup_module():

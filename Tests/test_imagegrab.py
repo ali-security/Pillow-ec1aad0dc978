@@ -24,6 +24,10 @@ class TestImageGrab:
         assert_image(im, im.mode, (40, 60))
 
     @skip_unless_feature("xcb")
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="Windows: XCB is the X11 grab backend; Pillow does not build it on Windows",
+    )
     def test_grab_x11(self):
         try:
             if sys.platform not in ("win32", "darwin"):
@@ -35,7 +39,10 @@ class TestImageGrab:
         except OSError as e:
             pytest.skip(str(e))
 
-    @pytest.mark.skipif(Image.core.HAVE_XCB, reason="tests missing XCB")
+    @pytest.mark.skipif(
+        Image.core.HAVE_XCB,
+        reason="tests the error of a build without XCB; this build has XCB",
+    )
     def test_grab_no_xcb(self):
         if sys.platform not in ("win32", "darwin"):
             with pytest.raises(OSError) as e:
@@ -47,6 +54,10 @@ class TestImageGrab:
         assert str(e.value).startswith("Pillow was built without XCB support")
 
     @skip_unless_feature("xcb")
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="Windows: XCB is the X11 grab backend; Pillow does not build it on Windows",
+    )
     def test_grab_invalid_xdisplay(self):
         with pytest.raises(OSError) as e:
             ImageGrab.grab(xdisplay="error.test:0.0")

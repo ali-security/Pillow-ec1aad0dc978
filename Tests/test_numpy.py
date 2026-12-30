@@ -1,7 +1,13 @@
 import pytest
 from PIL import Image
 
-from .helper import assert_deep_equal, assert_image, hopper
+from .helper import assert_deep_equal, assert_image, hopper, is_pypy, is_win32
+
+if is_pypy() and is_win32():
+    pytest.skip(
+        "PyPy on Windows: NumPy publishes no PyPy wheels for Windows",
+        allow_module_level=True,
+    )
 
 numpy = pytest.importorskip("numpy", reason="NumPy not installed")
 

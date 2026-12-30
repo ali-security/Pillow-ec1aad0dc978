@@ -1,4 +1,4 @@
-dist: xenial
+dist: bionic  # xenial ships lcms2 2.6 (no cmsGetEncodedCMMversion -> _imagingcms unusable)
 language: python
 cache:
   pip: true
@@ -13,58 +13,61 @@ notifications:
 # Then run the remainder.
 
 matrix:
-  fast_finish: true
+  # fast_finish: true
   include:
-    - python: "3.6"
-      name: "Lint"
-      env: LINT="true"
+    # Lint leg removed: lint gate, not a test (tox -e lint = pre-commit/flake8/black).
+    # - python: "3.6"
+    #   name: "Lint"
+    #   env: LINT="true"
 
     - python: "3.6"
       arch: arm64
-    - python: "3.7"
-      arch: ppc64le
-    - python: "3.5"
-      arch: s390x
+      # the xvfb service does not come up on arm64 (Tk: couldn't connect to display);
+      # start Xvfb by hand so test_imagetk runs
+      before_script:
+        - export DISPLAY=:99.0
+        - Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 &
+        - sleep 3
+    # ppc64le / s390x removed: Travis never schedules jobs on these queues for
+    # this org (jobs stay `queued` indefinitely), so the build would never finish.
+    # - python: "3.7"
+    #   arch: ppc64le
+    # - python: "3.5"
+    #   arch: s390x
 
-    - python: "pypy3"
-      name: "PyPy3 Xenial"
-    - python: "3.9-dev"
-      name: "3.9-dev Xenial"
+    # "pypy3" now resolves to pypy3.11 (numpy 1.19 cannot build); pin the release-era PyPy 3.6 v7.3.1
+    - python: "pypy3.6-7.3.1"
+      name: "PyPy3 Bionic"
       services: xvfb
+    # 3.9-dev removed: moving pre-release alias, not a Python 7.2.0 supports/ships.
+    # - python: "3.9-dev"
+    #   name: "3.9-dev Xenial"
+    #   services: xvfb
     - python: "3.8"
-      name: "3.8 Xenial"
+      name: "3.8 Bionic"
       services: xvfb
     - python: '3.7'
-      name: "3.7 Xenial"
+      name: "3.7 Bionic"
       services: xvfb
     - python: '3.6'
-      name: "3.6 Xenial PYTHONOPTIMIZE=1"
+      name: "3.6 Bionic PYTHONOPTIMIZE=1"
       env: PYTHONOPTIMIZE=1
       services: xvfb
     - python: '3.5'
-      name: "3.5 Xenial PYTHONOPTIMIZE=2"
+      name: "3.5 Bionic PYTHONOPTIMIZE=2"
       env: PYTHONOPTIMIZE=2
       services: xvfb
 
 install:
   - |
-    if [ "$LINT" == "true" ]; then
-      pip install tox
-    else
-      .ci/install.sh;
-    fi
+    echo "install"
+    chmod +x .ci/install_travis.sh;
+    .ci/install_travis.sh
 
 script:
-- |
-  if [ "$LINT" == "true" ]; then
-    tox -e lint
-  else
+  - |
+    echo "build"
     .ci/build.sh
-    .ci/test.sh
-  fi
 
-after_success:
-- |
-  if [ "$LINT" == "" ]; then
-    .ci/after_success.sh
-  fi
+    echo "test"
+    .ci/test.sh
