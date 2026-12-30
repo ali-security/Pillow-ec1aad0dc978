@@ -769,6 +769,7 @@ j2k_decode_entry(Imaging im, ImagingCodecState state)
          a. and then a malicious file could have a smaller tile_bytes
         */
 
+        total_component_width = 0;
         for (n=0; n < tile_info.nb_comps; n++) {
             // see csize /acsize calcs
             int csize = (image->comps[n].prec + 7) >> 3;
